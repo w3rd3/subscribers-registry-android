@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -46,7 +46,9 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -79,24 +81,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.freebuff.subscribers.data.PayType
+import com.freebuff.subscribers.data.Currency
+import com.freebuff.subscribers.data.PayMethod
 import com.freebuff.subscribers.data.Subscriber
-import com.freebuff.subscribers.ui.theme.Amber
-import com.freebuff.subscribers.ui.theme.AmberSoft
-import com.freebuff.subscribers.ui.theme.Bg
-import com.freebuff.subscribers.ui.theme.BlueSoft
-import com.freebuff.subscribers.ui.theme.Green
-import com.freebuff.subscribers.ui.theme.GreenSoft
-import com.freebuff.subscribers.ui.theme.Ink
-import com.freebuff.subscribers.ui.theme.Line
-import com.freebuff.subscribers.ui.theme.Muted
-import com.freebuff.subscribers.ui.theme.Navy
-import com.freebuff.subscribers.ui.theme.PaidRow
-import com.freebuff.subscribers.ui.theme.Primary
-import com.freebuff.subscribers.ui.theme.Red
+import com.freebuff.subscribers.ui.theme.AppColors
+import com.freebuff.subscribers.ui.theme.LocalAppColors
 import java.text.NumberFormat
 import java.util.Locale
 import kotlinx.coroutines.launch
@@ -111,26 +101,34 @@ private fun fmt(value: Double?): String {
     return nf.format(value)
 }
 
-private fun totals(list: List<Subscriber>): Map<PayType, Double> {
-    val map = LinkedHashMap<PayType, Double>()
+private fun totals(list: List<Subscriber>): Map<Currency, Double> {
+    val map = LinkedHashMap<Currency, Double>()
     list.forEach { s ->
         val amount = s.amount ?: 0.0
-        if (amount > 0.0) map[s.payType] = (map[s.payType] ?: 0.0) + amount
+        if (amount > 0.0) map[s.currency] = (map[s.currency] ?: 0.0) + amount
     }
     return map
 }
 
-private fun totalsText(map: Map<PayType, Double>): String {
+private fun totalsText(map: Map<Currency, Double>): String {
     if (map.isEmpty()) return "0"
     return map.entries.joinToString("  +  ") { entry ->
-        fmt(entry.value) + " " + entry.key.currency
+        fmt(entry.value) + " " + entry.key.symbol
     }
 }
+
+private const val VIEW_LOG = 0
+private const val VIEW_FORM = 1
 
 /* --------------------------------- Screen -------------------------------- */
 
 @Composable
-fun SubscribersApp(vm: SubscribersViewModel = viewModel()) {
+fun SubscribersApp(
+    dark: Boolean,
+    onToggleTheme: () -> Unit,
+    vm: SubscribersViewModel = viewModel()
+) {
+    val c = LocalAppColors.current
     val items = vm.items
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -138,7 +136,7 @@ fun SubscribersApp(vm: SubscribersViewModel = viewModel()) {
     var query by rememberSaveable { mutableStateOf("") }
     var typeFilter by rememberSaveable { mutableStateOf("all") }
     var statusFilter by rememberSaveable { mutableStateOf("all") }
-    var showForm by rememberSaveable { mutableStateOf(false) }
+    var view by rememberSaveable { mutableStateOf(VIEW_LOG) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -149,7 +147,7 @@ fun SubscribersApp(vm: SubscribersViewModel = viewModel()) {
     val filtered = remember(items, query, typeFilter, statusFilter) {
         val q = query.trim()
         items.filter { s ->
-            val typeOk = typeFilter == "all" || s.payType.code == typeFilter
+            val typeOk = typeFilter == "all" || s.method.code == typeFilter
             val statusOk = when (statusFilter) {
                 "paid" -> s.paid
                 "unpaid" -> !s.paid
@@ -163,8 +161,13 @@ fun SubscribersApp(vm: SubscribersViewModel = viewModel()) {
         }
     }
 
+    fun openNewForm() {
+        editingId = null
+        view = VIEW_FORM
+    }
+
     Scaffold(
-        containerColor = Bg,
+        containerColor = c.bg,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
@@ -178,101 +181,151 @@ fun SubscribersApp(vm: SubscribersViewModel = viewModel()) {
                         Text(
                             text = "$paidCount مدفوع من ${items.size} مشترك",
                             fontSize = 11.sp,
-                            color = Color(0xFFC7D5F6)
+                            color = c.onNavyMuted
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onToggleTheme) {
+                        Text(
+                            text = if (dark) "☀" else "🌙",
+                            fontSize = 18.sp,
+                            color = c.onNavy
                         )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Navy,
-                    titleContentColor = Color.White
+                    containerColor = c.navy,
+                    titleContentColor = c.onNavy,
+                    actionIconContentColor = c.onNavy
                 )
             )
         },
+        bottomBar = {
+            NavigationBar(containerColor = c.card, contentColor = c.muted) {
+                NavigationBarItem(
+                    selected = view == VIEW_LOG,
+                    onClick = { view = VIEW_LOG },
+                    icon = { Icon(Icons.Filled.List, contentDescription = null) },
+                    label = { Text("السجل", fontWeight = FontWeight.Bold) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = c.primary,
+                        selectedTextColor = c.primary,
+                        indicatorColor = c.blueSoft,
+                        unselectedIconColor = c.muted,
+                        unselectedTextColor = c.muted
+                    )
+                )
+                NavigationBarItem(
+                    selected = view == VIEW_FORM,
+                    onClick = { openNewForm() },
+                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                    label = { Text("إضافة", fontWeight = FontWeight.Bold) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = c.primary,
+                        selectedTextColor = c.primary,
+                        indicatorColor = c.blueSoft,
+                        unselectedIconColor = c.muted,
+                        unselectedTextColor = c.muted
+                    )
+                )
+            }
+        },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = {
-                    editingId = null
-                    showForm = true
-                },
-                containerColor = Primary,
-                contentColor = Color.White,
-                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                text = { Text("إضافة مشترك", fontWeight = FontWeight.Bold) }
-            )
+            if (view == VIEW_LOG) {
+                ExtendedFloatingActionButton(
+                    onClick = { openNewForm() },
+                    containerColor = c.primary,
+                    contentColor = Color.White,
+                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                    text = { Text("إضافة مشترك", fontWeight = FontWeight.Bold) }
+                )
+            }
         }
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            HeaderStats(items = items)
-            SearchAndFilters(
-                query = query,
-                onQueryChange = { query = it },
-                typeFilter = typeFilter,
-                onTypeFilterChange = { typeFilter = it },
-                statusFilter = statusFilter,
-                onStatusFilterChange = { statusFilter = it }
-            )
+        if (view == VIEW_LOG) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                HeaderStats(items = items)
+                SearchAndFilters(
+                    query = query,
+                    onQueryChange = { query = it },
+                    typeFilter = typeFilter,
+                    onTypeFilterChange = { typeFilter = it },
+                    statusFilter = statusFilter,
+                    onStatusFilterChange = { statusFilter = it }
+                )
 
-            if (filtered.isEmpty()) {
-                EmptyState(hasAny = items.isNotEmpty())
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(filtered, key = { it.id }) { subscriber ->
-                        SubscriberCard(
-                            subscriber = subscriber,
-                            onTogglePaid = {
-                                vm.togglePaid(subscriber.id)
-                                val message = if (subscriber.paid) {
-                                    "تم إلغاء علامة الدفع — ${subscriber.name}"
-                                } else {
-                                    "تم تأكيد الدفع — ${subscriber.name}"
-                                }
-                                scope.launch { snackbarHostState.showSnackbar(message) }
-                            },
-                            onEdit = {
-                                editingId = subscriber.id
-                                showForm = true
-                            },
-                            onDelete = { pendingDeleteId = subscriber.id }
-                        )
+                if (filtered.isEmpty()) {
+                    EmptyState(
+                        hasAny = items.isNotEmpty(),
+                        onAdd = { openNewForm() }
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 96.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(filtered, key = { it.id }) { subscriber ->
+                            SubscriberCard(
+                                subscriber = subscriber,
+                                onTogglePaid = {
+                                    vm.togglePaid(subscriber.id)
+                                    val message = if (subscriber.paid) {
+                                        "تم إلغاء علامة الدفع — ${subscriber.name}"
+                                    } else {
+                                        "تم تأكيد الدفع — ${subscriber.name}"
+                                    }
+                                    scope.launch { snackbarHostState.showSnackbar(message) }
+                                },
+                                onEdit = {
+                                    editingId = subscriber.id
+                                    view = VIEW_FORM
+                                },
+                                onDelete = { pendingDeleteId = subscriber.id }
+                            )
+                        }
                     }
                 }
             }
-        }
-    }
-
-    if (showForm) {
-        SubscriberFormDialog(
-            initial = editing,
-            existing = items,
-            onDismiss = { showForm = false },
-            onSave = { saved ->
-                val isNew = editing == null
-                vm.upsert(saved)
-                showForm = false
-                editingId = null
-                scope.launch {
-                    snackbarHostState.showSnackbar(
-                        if (isNew) "تمت إضافة المشترك ${saved.name}" else "تم تحديث بيانات ${saved.name}"
-                    )
+        } else {
+            SubscriberFormScreen(
+                initial = editing,
+                existing = items,
+                modifier = Modifier.padding(innerPadding),
+                onCancel = {
+                    editingId = null
+                    view = VIEW_LOG
+                },
+                onSave = { saved ->
+                    val isNew = editing == null
+                    vm.upsert(saved)
+                    editingId = null
+                    view = VIEW_LOG
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            if (isNew) "تمت إضافة المشترك ${saved.name}" else "تم تحديث بيانات ${saved.name}"
+                        )
+                    }
                 }
-            }
-        )
+            )
+        }
     }
 
     if (pendingDelete != null) {
         AlertDialog(
             onDismissRequest = { pendingDeleteId = null },
-            title = { Text("حذف المشترك") },
+            containerColor = c.card,
+            title = { Text("حذف المشترك", color = c.ink) },
             text = {
-                Text("هل تريد حذف \"${pendingDelete.name}\" (حساب ${pendingDelete.account})؟")
+                Text(
+                    "هل تريد حذف \"${pendingDelete.name}\" (حساب ${pendingDelete.account})؟",
+                    color = c.ink
+                )
             },
             confirmButton = {
                 TextButton(
@@ -283,12 +336,12 @@ fun SubscribersApp(vm: SubscribersViewModel = viewModel()) {
                         scope.launch { snackbarHostState.showSnackbar("تم حذف $name") }
                     }
                 ) {
-                    Text("حذف", color = Red, fontWeight = FontWeight.Bold)
+                    Text("حذف", color = c.red, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { pendingDeleteId = null }) {
-                    Text("إلغاء", color = Muted)
+                    Text("إلغاء", color = c.muted)
                 }
             }
         )
@@ -299,30 +352,31 @@ fun SubscribersApp(vm: SubscribersViewModel = viewModel()) {
 
 @Composable
 private fun HeaderStats(items: List<Subscriber>) {
+    val c = LocalAppColors.current
     val paid = items.filter { it.paid }
     val unpaid = items.filterNot { it.paid }
 
     Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatTile("المشتركين", items.size.toString(), Primary, Modifier.weight(1f))
-            StatTile("مدفوع", paid.size.toString(), Green, Modifier.weight(1f))
-            StatTile("غير مدفوع", unpaid.size.toString(), Red, Modifier.weight(1f))
+            StatTile("المشتركين", items.size.toString(), c.primary, Modifier.weight(1f))
+            StatTile("مدفوع", paid.size.toString(), c.green, Modifier.weight(1f))
+            StatTile("غير مدفوع", unpaid.size.toString(), c.red, Modifier.weight(1f))
         }
         Spacer(Modifier.height(8.dp))
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            border = BorderStroke(1.dp, Line)
+            colors = CardDefaults.cardColors(containerColor = c.card),
+            border = BorderStroke(1.dp, c.line)
         ) {
             Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("إجمالي المحصّل", fontSize = 10.5.sp, color = Muted, fontWeight = FontWeight.SemiBold)
+                    Text("إجمالي المحصّل", fontSize = 10.5.sp, color = c.muted, fontWeight = FontWeight.SemiBold)
                     Text(
                         text = totalsText(totals(paid)),
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Green,
+                        color = c.green,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -331,16 +385,16 @@ private fun HeaderStats(items: List<Subscriber>) {
                     modifier = Modifier
                         .width(1.dp)
                         .height(34.dp)
-                        .background(Line)
+                        .background(c.line)
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("المتبقّي", fontSize = 10.5.sp, color = Muted, fontWeight = FontWeight.SemiBold)
+                    Text("المتبقّي", fontSize = 10.5.sp, color = c.muted, fontWeight = FontWeight.SemiBold)
                     Text(
                         text = totalsText(totals(unpaid)),
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (unpaid.isEmpty()) Ink else Red,
+                        color = if (unpaid.isEmpty()) c.ink else c.red,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -357,11 +411,12 @@ private fun StatTile(
     accent: Color,
     modifier: Modifier = Modifier
 ) {
+    val c = LocalAppColors.current
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, Line)
+        colors = CardDefaults.cardColors(containerColor = c.card),
+        border = BorderStroke(1.dp, c.line)
     ) {
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -370,7 +425,7 @@ private fun StatTile(
                 Text(
                     text = label,
                     fontSize = 10.5.sp,
-                    color = Muted,
+                    color = c.muted,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1
                 )
@@ -395,6 +450,7 @@ private fun SearchAndFilters(
     statusFilter: String,
     onStatusFilterChange: (String) -> Unit
 ) {
+    val c = LocalAppColors.current
     Column(modifier = Modifier.padding(horizontal = 12.dp)) {
         OutlinedTextField(
             value = query,
@@ -402,15 +458,17 @@ private fun SearchAndFilters(
             modifier = Modifier.fillMaxWidth(),
             placeholder = { Text("بحث بالاسم أو رقم الحساب أو المرسل", fontSize = 13.sp) },
             leadingIcon = {
-                Icon(Icons.Filled.Search, contentDescription = null, tint = Muted, modifier = Modifier.size(19.dp))
+                Icon(Icons.Filled.Search, contentDescription = null, tint = c.muted, modifier = Modifier.size(19.dp))
             },
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = Color.White,
-                unfocusedContainerColor = Color.White,
-                focusedBorderColor = Primary,
-                unfocusedBorderColor = Line
+                focusedContainerColor = c.card,
+                unfocusedContainerColor = c.card,
+                focusedTextColor = c.ink,
+                unfocusedTextColor = c.ink,
+                focusedBorderColor = c.primary,
+                unfocusedBorderColor = c.line
             )
         )
         Spacer(Modifier.height(8.dp))
@@ -421,15 +479,25 @@ private fun SearchAndFilters(
             FilterChip(
                 selected = typeFilter == "all",
                 onClick = { onTypeFilterChange("all") },
-                label = { Text("كل الأنواع", fontSize = 11.5.sp) },
-                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = BlueSoft, selectedLabelColor = Primary)
+                label = { Text("كل الطرق", fontSize = 11.5.sp) },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = c.card,
+                    labelColor = c.muted,
+                    selectedContainerColor = c.blueSoft,
+                    selectedLabelColor = c.primary
+                )
             )
-            PayType.entries.forEach { type ->
+            PayMethod.entries.forEach { method ->
                 FilterChip(
-                    selected = typeFilter == type.code,
-                    onClick = { onTypeFilterChange(type.code) },
-                    label = { Text(type.label, fontSize = 11.5.sp) },
-                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = BlueSoft, selectedLabelColor = Primary)
+                    selected = typeFilter == method.code,
+                    onClick = { onTypeFilterChange(method.code) },
+                    label = { Text(method.label, fontSize = 11.5.sp) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = c.card,
+                        labelColor = c.muted,
+                        selectedContainerColor = c.blueSoft,
+                        selectedLabelColor = c.primary
+                    )
                 )
             }
         }
@@ -439,19 +507,34 @@ private fun SearchAndFilters(
                 selected = statusFilter == "all",
                 onClick = { onStatusFilterChange("all") },
                 label = { Text("كل الحالات", fontSize = 11.5.sp) },
-                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = BlueSoft, selectedLabelColor = Primary)
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = c.card,
+                    labelColor = c.muted,
+                    selectedContainerColor = c.blueSoft,
+                    selectedLabelColor = c.primary
+                )
             )
             FilterChip(
                 selected = statusFilter == "paid",
                 onClick = { onStatusFilterChange("paid") },
                 label = { Text("مدفوع", fontSize = 11.5.sp) },
-                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = GreenSoft, selectedLabelColor = Green)
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = c.card,
+                    labelColor = c.muted,
+                    selectedContainerColor = c.greenSoft,
+                    selectedLabelColor = c.green
+                )
             )
             FilterChip(
                 selected = statusFilter == "unpaid",
                 onClick = { onStatusFilterChange("unpaid") },
                 label = { Text("غير مدفوع", fontSize = 11.5.sp) },
-                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Color(0xFFFDEEF1), selectedLabelColor = Red)
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = c.card,
+                    labelColor = c.muted,
+                    selectedContainerColor = c.redSoft,
+                    selectedLabelColor = c.red
+                )
             )
         }
         Spacer(Modifier.height(6.dp))
@@ -465,13 +548,14 @@ private fun SubscriberCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val c = LocalAppColors.current
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (subscriber.paid) PaidRow else Color.White
+            containerColor = if (subscriber.paid) c.paidRow else c.card
         ),
-        border = BorderStroke(1.dp, if (subscriber.paid) Color(0xFFCDEEDF) else Line)
+        border = BorderStroke(1.dp, if (subscriber.paid) c.paidBorder else c.line)
     ) {
         Column(modifier = Modifier.padding(13.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -480,53 +564,53 @@ private fun SubscriberCard(
                         text = subscriber.name,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Ink
+                        color = c.ink
                     )
                     Text(
                         text = "رقم الحساب: ${subscriber.account}",
                         fontSize = 11.5.sp,
-                        color = Muted
+                        color = c.muted
                     )
                 }
-                PayBadge(subscriber.payType)
+                PayBadge(subscriber.method, subscriber.currency)
             }
 
             Spacer(Modifier.height(10.dp))
 
             Row {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("السرعة", fontSize = 10.5.sp, color = Muted)
+                    Text("السرعة", fontSize = 10.5.sp, color = c.muted)
                     Text(
                         text = subscriber.speedMbps?.let { "$it ميغا" } ?: "—",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Ink
+                        color = c.ink
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("اسم المرسل", fontSize = 10.5.sp, color = Muted)
+                    Text("اسم المرسل", fontSize = 10.5.sp, color = c.muted)
                     Text(
                         text = subscriber.sender.ifBlank { "—" },
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Ink,
+                        color = c.ink,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("المبلغ", fontSize = 10.5.sp, color = Muted)
+                    Text("المبلغ", fontSize = 10.5.sp, color = c.muted)
                     Text(
-                        text = subscriber.amount?.let { fmt(it) + " " + subscriber.payType.currency } ?: "—",
+                        text = subscriber.amount?.let { fmt(it) + " " + subscriber.currency.symbol } ?: "—",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (subscriber.paid) Green else Ink
+                        color = if (subscriber.paid) c.green else c.ink
                     )
                 }
             }
 
             Spacer(Modifier.height(8.dp))
-            HorizontalDivider(color = Line)
+            HorizontalDivider(color = c.line)
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(
@@ -540,16 +624,16 @@ private fun SubscriberCard(
                         checked = subscriber.paid,
                         onCheckedChange = { onTogglePaid() },
                         colors = CheckboxDefaults.colors(
-                            checkedColor = Green,
-                            uncheckedColor = Muted,
-                            checkmarkColor = Color.White
+                            checkedColor = c.green,
+                            uncheckedColor = c.muted,
+                            checkmarkColor = if (subscriber.paid) Color(0xFF04150F) else Color.White
                         )
                     )
                     Text(
                         text = if (subscriber.paid) "مدفوع" else "غير مدفوع",
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (subscriber.paid) Green else Muted
+                        color = if (subscriber.paid) c.green else c.muted
                     )
                 }
                 Spacer(Modifier.weight(1f))
@@ -557,7 +641,7 @@ private fun SubscriberCard(
                     Icon(
                         imageVector = Icons.Filled.Edit,
                         contentDescription = "تعديل",
-                        tint = Muted,
+                        tint = c.muted,
                         modifier = Modifier.size(19.dp)
                     )
                 }
@@ -565,7 +649,7 @@ private fun SubscriberCard(
                     Icon(
                         imageVector = Icons.Filled.Delete,
                         contentDescription = "حذف",
-                        tint = Red.copy(alpha = 0.85f),
+                        tint = c.red.copy(alpha = 0.85f),
                         modifier = Modifier.size(19.dp)
                     )
                 }
@@ -575,16 +659,15 @@ private fun SubscriberCard(
 }
 
 @Composable
-private fun PayBadge(type: PayType) {
-    val background = when (type) {
-        PayType.SHAM_CASH -> AmberSoft
-        PayType.SYP_NEW -> GreenSoft
-        PayType.USD -> BlueSoft
+private fun PayBadge(method: PayMethod, currency: Currency) {
+    val c = LocalAppColors.current
+    val background = when (method) {
+        PayMethod.SHAM_CASH -> c.amberSoft
+        PayMethod.CASH -> c.greenSoft
     }
-    val foreground = when (type) {
-        PayType.SHAM_CASH -> Amber
-        PayType.SYP_NEW -> Green
-        PayType.USD -> Primary
+    val foreground = when (method) {
+        PayMethod.SHAM_CASH -> c.amber
+        PayMethod.CASH -> c.green
     }
     Box(
         modifier = Modifier
@@ -593,7 +676,7 @@ private fun PayBadge(type: PayType) {
             .padding(horizontal = 9.dp, vertical = 4.dp)
     ) {
         Text(
-            text = type.label,
+            text = method.label + " · " + currency.symbol,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.Bold,
             color = foreground
@@ -602,7 +685,8 @@ private fun PayBadge(type: PayType) {
 }
 
 @Composable
-private fun EmptyState(hasAny: Boolean) {
+private fun EmptyState(hasAny: Boolean, onAdd: () -> Unit) {
+    val c = LocalAppColors.current
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -611,7 +695,7 @@ private fun EmptyState(hasAny: Boolean) {
             Icon(
                 imageVector = Icons.Filled.Person,
                 contentDescription = null,
-                tint = Muted.copy(alpha = 0.4f),
+                tint = c.muted.copy(alpha = 0.4f),
                 modifier = Modifier.size(46.dp)
             )
             Spacer(Modifier.height(8.dp))
@@ -619,69 +703,82 @@ private fun EmptyState(hasAny: Boolean) {
                 text = if (hasAny) "لا يوجد مشتركين مطابقين" else "لا يوجد مشتركين بعد",
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
-                color = Ink
+                color = c.ink
             )
             Spacer(Modifier.height(4.dp))
             Text(
                 text = if (hasAny) {
                     "غيّر كلمة البحث أو الفلاتر."
                 } else {
-                    "اضغط زر «إضافة مشترك» لتسجيل أول مشترك."
+                    "اضغط قسم «إضافة» في الأسفل لتسجيل أول مشترك."
                 },
                 fontSize = 12.5.sp,
-                color = Muted,
+                color = c.muted,
                 textAlign = TextAlign.Center
             )
+            if (!hasAny) {
+                Spacer(Modifier.height(14.dp))
+                Button(
+                    onClick = onAdd,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.primary)
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("إضافة مشترك", fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            }
         }
     }
 }
 
-/* ------------------------------- Form dialog ------------------------------ */
+/* ------------------------------- Form screen ------------------------------ */
 
 @Composable
-private fun SubscriberFormDialog(
+private fun SubscriberFormScreen(
     initial: Subscriber?,
     existing: List<Subscriber>,
-    onDismiss: () -> Unit,
-    onSave: (Subscriber) -> Unit
+    onCancel: () -> Unit,
+    onSave: (Subscriber) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    var name by remember { mutableStateOf(initial?.name ?: "") }
-    var account by remember { mutableStateOf(initial?.account ?: "") }
-    var speed by remember { mutableStateOf(initial?.speedMbps?.toString() ?: "") }
-    var sender by remember { mutableStateOf(initial?.sender ?: "") }
-    var amount by remember { mutableStateOf(initial?.amount?.let { fmt(it).replace(",", "") } ?: "") }
-    var payType by remember { mutableStateOf(initial?.payType ?: PayType.SHAM_CASH) }
-    var paid by remember { mutableStateOf(initial?.paid ?: true) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val c = LocalAppColors.current
+    var name by remember(initial?.id) { mutableStateOf(initial?.name ?: "") }
+    var account by remember(initial?.id) { mutableStateOf(initial?.account ?: "") }
+    var speed by remember(initial?.id) { mutableStateOf(initial?.speedMbps?.toString() ?: "") }
+    var sender by remember(initial?.id) { mutableStateOf(initial?.sender ?: "") }
+    var amount by remember(initial?.id) {
+        mutableStateOf(initial?.amount?.let { fmt(it).replace(",", "") } ?: "")
+    }
+    var payMethod by remember(initial?.id) { mutableStateOf(initial?.method ?: PayMethod.CASH) }
+    var currency by remember(initial?.id) { mutableStateOf(initial?.currency ?: Currency.SYP) }
+    var paid by remember(initial?.id) { mutableStateOf(initial?.paid ?: true) }
+    var error by remember(initial?.id) { mutableStateOf<String?>(null) }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 12.dp)
     ) {
         Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 22.dp),
+            modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(22.dp),
-            color = Color.White
+            color = c.card,
+            border = BorderStroke(1.dp, c.line)
         ) {
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 620.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp)
-            ) {
+            Column(modifier = Modifier.padding(20.dp)) {
                 Text(
                     text = if (initial == null) "إضافة مشترك جديد" else "تعديل بيانات المشترك",
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Ink
+                    color = c.ink
                 )
                 if (initial != null) {
                     Text(
                         text = "رقم الحساب ${initial.account}",
                         fontSize = 11.5.sp,
-                        color = Muted
+                        color = c.muted
                     )
                 }
                 Spacer(Modifier.height(14.dp))
@@ -694,7 +791,7 @@ private fun SubscriberFormDialog(
                         placeholder = { Text("مثال: أحمد محمد", fontSize = 13.sp) },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
-                        colors = formColors()
+                        colors = formColors(c)
                     )
                 }
 
@@ -708,7 +805,7 @@ private fun SubscriberFormDialog(
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             shape = RoundedCornerShape(12.dp),
-                            colors = formColors()
+                            colors = formColors(c)
                         )
                     }
                     FormField(label = "السرعة (ميغا)", modifier = Modifier.weight(1f)) {
@@ -720,38 +817,71 @@ private fun SubscriberFormDialog(
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             shape = RoundedCornerShape(12.dp),
-                            colors = formColors()
+                            colors = formColors(c)
                         )
                     }
                 }
 
-                FormField(label = "نوع الدفع *") {
+                FormField(label = "طريقة الدفع *") {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        PayType.entries.forEach { type ->
+                        PayMethod.entries.forEach { option ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
-                                    .clickable { payType = type }
+                                    .clickable { payMethod = option }
                                     .padding(vertical = 1.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 RadioButton(
-                                    selected = payType == type,
-                                    onClick = { payType = type },
-                                    colors = RadioButtonDefaults.colors(selectedColor = Primary)
+                                    selected = payMethod == option,
+                                    onClick = { payMethod = option },
+                                    colors = RadioButtonDefaults.colors(
+                                        selectedColor = c.primary,
+                                        unselectedColor = c.muted
+                                    )
                                 )
                                 Text(
-                                    text = type.label,
+                                    text = option.label,
                                     fontSize = 13.sp,
-                                    color = Ink,
-                                    fontWeight = if (payType == type) FontWeight.Bold else FontWeight.Normal
+                                    color = c.ink,
+                                    fontWeight = if (payMethod == option) FontWeight.Bold else FontWeight.Normal
+                                )
+                            }
+                        }
+                    }
+                }
+
+                FormField(label = "العملة *") {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Currency.entries.forEach { option ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { currency = option }
+                                    .padding(vertical = 1.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = currency == option,
+                                    onClick = { currency = option },
+                                    colors = RadioButtonDefaults.colors(
+                                        selectedColor = c.primary,
+                                        unselectedColor = c.muted
+                                    )
+                                )
+                                Text(
+                                    text = option.label,
+                                    fontSize = 13.sp,
+                                    color = c.ink,
+                                    fontWeight = if (currency == option) FontWeight.Bold else FontWeight.Normal
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "(${type.currency})",
+                                    text = "(${option.symbol})",
                                     fontSize = 11.sp,
-                                    color = Muted
+                                    color = c.muted
                                 )
                             }
                         }
@@ -766,7 +896,7 @@ private fun SubscriberFormDialog(
                         placeholder = { Text("اسم من قام بالدفع", fontSize = 13.sp) },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
-                        colors = formColors()
+                        colors = formColors(c)
                     )
                 }
 
@@ -779,10 +909,10 @@ private fun SubscriberFormDialog(
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         trailingIcon = {
-                            Text(payType.currency, fontSize = 12.sp, color = Muted)
+                            Text(currency.symbol, fontSize = 12.sp, color = c.muted)
                         },
                         shape = RoundedCornerShape(12.dp),
-                        colors = formColors()
+                        colors = formColors(c)
                     )
                 }
 
@@ -790,19 +920,24 @@ private fun SubscriberFormDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFFF5F8FF))
+                        .background(c.softBg)
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Switch(
                         checked = paid,
                         onCheckedChange = { paid = it },
-                        colors = SwitchDefaults.colors(checkedTrackColor = Green)
+                        colors = SwitchDefaults.colors(
+                            checkedTrackColor = c.green,
+                            checkedThumbColor = Color(0xFF04150F),
+                            uncheckedTrackColor = c.line,
+                            uncheckedThumbColor = c.muted
+                        )
                     )
                     Spacer(Modifier.width(8.dp))
                     Column {
-                        Text("تم الدفع", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Ink)
-                        Text("ضع علامة صح عند استلام المبلغ", fontSize = 10.5.sp, color = Muted)
+                        Text("تم الدفع", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = c.ink)
+                        Text("ضع علامة صح عند استلام المبلغ", fontSize = 10.5.sp, color = c.muted)
                     }
                 }
 
@@ -810,13 +945,13 @@ private fun SubscriberFormDialog(
                     Spacer(Modifier.height(10.dp))
                     Text(
                         text = error ?: "",
-                        color = Red,
+                        color = c.red,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFFFDEEF1))
+                            .background(c.redSoft)
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                     )
                 }
@@ -825,11 +960,11 @@ private fun SubscriberFormDialog(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(
-                        onClick = onDismiss,
+                        onClick = onCancel,
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Text("إلغاء", color = Muted, fontWeight = FontWeight.Bold)
+                        Text("إلغاء", color = c.muted, fontWeight = FontWeight.Bold)
                     }
                     Button(
                         onClick = {
@@ -855,7 +990,8 @@ private fun SubscriberFormDialog(
                                         name = trimmedName,
                                         account = trimmedAccount,
                                         speedMbps = if (speed.isBlank()) null else parsedSpeed,
-                                        payType = payType,
+                                        method = payMethod,
+                                        currency = currency,
                                         sender = sender.trim(),
                                         amount = if (amount.isBlank()) null else parsedAmount,
                                         paid = paid
@@ -865,16 +1001,18 @@ private fun SubscriberFormDialog(
                         },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Primary)
+                        colors = ButtonDefaults.buttonColors(containerColor = c.primary)
                     ) {
                         Text(
                             text = if (initial == null) "حفظ" else "حفظ التعديلات",
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
                         )
                     }
                 }
             }
         }
+        Spacer(Modifier.height(20.dp))
     }
 }
 
@@ -884,12 +1022,13 @@ private fun FormField(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
+    val c = LocalAppColors.current
     Column(modifier = modifier.padding(bottom = 12.dp)) {
         Text(
             text = label,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF28365A),
+            color = c.formLabel,
             modifier = Modifier.padding(bottom = 5.dp)
         )
         content()
@@ -897,9 +1036,11 @@ private fun FormField(
 }
 
 @Composable
-private fun formColors() = OutlinedTextFieldDefaults.colors(
-    focusedContainerColor = Color(0xFFF9FBFF),
-    unfocusedContainerColor = Color(0xFFF9FBFF),
-    focusedBorderColor = Primary,
-    unfocusedBorderColor = Line
+private fun formColors(c: AppColors) = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = c.fieldBg,
+    unfocusedContainerColor = c.fieldBg,
+    focusedTextColor = c.ink,
+    unfocusedTextColor = c.ink,
+    focusedBorderColor = c.primary,
+    unfocusedBorderColor = c.line
 )
