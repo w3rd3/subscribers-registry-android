@@ -5,7 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
-import com.freebuff.subscribers.data.PayType
+import com.freebuff.subscribers.data.Currency
+import com.freebuff.subscribers.data.PayMethod
 import com.freebuff.subscribers.data.Subscriber
 import com.freebuff.subscribers.data.SubscriberRepository
 
@@ -52,7 +53,8 @@ class SubscribersViewModel(app: Application) : AndroidViewModel(app) {
                 name = "أحمد محمد",
                 account = "1024",
                 speedMbps = 20,
-                payType = PayType.SHAM_CASH,
+                method = PayMethod.SHAM_CASH,
+                currency = Currency.SYP,
                 sender = "أحمد محمد",
                 amount = 150000.0,
                 paid = true,
@@ -62,7 +64,8 @@ class SubscribersViewModel(app: Application) : AndroidViewModel(app) {
                 name = "سميرة خليل",
                 account = "1025",
                 speedMbps = 50,
-                payType = PayType.USD,
+                method = PayMethod.CASH,
+                currency = Currency.USD,
                 sender = "سميرة خليل",
                 amount = 25.0,
                 paid = true,
@@ -72,7 +75,8 @@ class SubscribersViewModel(app: Application) : AndroidViewModel(app) {
                 name = "كرم الحلبي",
                 account = "1026",
                 speedMbps = 10,
-                payType = PayType.SYP_NEW,
+                method = PayMethod.CASH,
+                currency = Currency.SYP,
                 sender = "",
                 amount = 75000.0,
                 paid = false,
