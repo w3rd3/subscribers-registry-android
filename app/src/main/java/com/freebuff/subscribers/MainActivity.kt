@@ -7,7 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -27,7 +27,7 @@ class MainActivity : ComponentActivity() {
             val context = LocalContext.current
             val prefs = remember { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
             // -1 = اتباع إعداد النظام، 0 = فاتح، 1 = مظلم
-            var themeMode by rememberSaveable { mutableIntStateOf(prefs.getInt(KEY_MODE, -1)) }
+            var themeMode by rememberSaveable { mutableStateOf(prefs.getInt(KEY_MODE, -1)) }
             val systemDark = isSystemInDarkTheme()
             val dark = when (themeMode) {
                 0 -> false
@@ -39,8 +39,8 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     SubscribersApp(
                         dark = dark,
-                        onToggleTheme = {
-                            themeMode = if (dark) 0 else 1
+                        onSetDark = { enabled ->
+                            themeMode = if (enabled) 1 else 0
                             prefs.edit().putInt(KEY_MODE, themeMode).apply()
                         }
                     )
