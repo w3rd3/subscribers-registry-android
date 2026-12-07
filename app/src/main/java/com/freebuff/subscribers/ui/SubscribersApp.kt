@@ -2,6 +2,7 @@
 
 package com.freebuff.subscribers.ui
 
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,11 +28,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -40,9 +44,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,14 +59,13 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -81,51 +81,26 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.freebuff.subscribers.data.Currency
+import com.freebuff.subscribers.data.Dates
 import com.freebuff.subscribers.data.PayMethod
 import com.freebuff.subscribers.data.Subscriber
 import com.freebuff.subscribers.ui.theme.AppColors
 import com.freebuff.subscribers.ui.theme.LocalAppColors
-import java.text.NumberFormat
-import java.util.Locale
 import kotlinx.coroutines.launch
 
-/* ------------------------------- Formatting ------------------------------- */
-
-private fun fmt(value: Double?): String {
-    if (value == null) return "—"
-    val nf = NumberFormat.getNumberInstance(Locale.US)
-    nf.maximumFractionDigits = 2
-    nf.minimumFractionDigits = 0
-    return nf.format(value)
-}
-
-private fun totals(list: List<Subscriber>): Map<Currency, Double> {
-    val map = LinkedHashMap<Currency, Double>()
-    list.forEach { s ->
-        val amount = s.amount ?: 0.0
-        if (amount > 0.0) map[s.currency] = (map[s.currency] ?: 0.0) + amount
-    }
-    return map
-}
-
-private fun totalsText(map: Map<Currency, Double>): String {
-    if (map.isEmpty()) return "0"
-    return map.entries.joinToString("  +  ") { entry ->
-        fmt(entry.value) + " " + entry.key.symbol
-    }
-}
-
-private const val VIEW_LOG = 0
-private const val VIEW_FORM = 1
+private const val TAB_HOME = 0
+private const val TAB_RECORD = 1
+private const val TAB_SETTINGS = 2
 
 /* --------------------------------- Screen -------------------------------- */
 
 @Composable
 fun SubscribersApp(
     dark: Boolean,
-    onToggleTheme: () -> Unit,
+    onSetDark: (Boolean) -> Unit,
     vm: SubscribersViewModel = viewModel()
 ) {
     val c = LocalAppColors.current
@@ -133,37 +108,17 @@ fun SubscribersApp(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    var query by rememberSaveable { mutableStateOf("") }
-    var typeFilter by rememberSaveable { mutableStateOf("all") }
-    var statusFilter by rememberSaveable { mutableStateOf("all") }
-    var view by rememberSaveable { mutableStateOf(VIEW_LOG) }
+    var tab by rememberSaveable { mutableIntStateOf(TAB_HOME) }
+    var formOpen by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val editing = items.firstOrNull { it.id == editingId }
     val pendingDelete = items.firstOrNull { it.id == pendingDeleteId }
-    val paidCount = items.count { it.paid }
 
-    val filtered = remember(items, query, typeFilter, statusFilter) {
-        val q = query.trim()
-        items.filter { s ->
-            val typeOk = typeFilter == "all" || s.method.code == typeFilter
-            val statusOk = when (statusFilter) {
-                "paid" -> s.paid
-                "unpaid" -> !s.paid
-                else -> true
-            }
-            val queryOk = q.isEmpty() ||
-                s.name.contains(q, ignoreCase = true) ||
-                s.account.contains(q, ignoreCase = true) ||
-                s.sender.contains(q, ignoreCase = true)
-            typeOk && statusOk && queryOk
-        }
-    }
-
-    fun openNewForm() {
-        editingId = null
-        view = VIEW_FORM
+    fun openForm(id: String?) {
+        editingId = id
+        formOpen = true
     }
 
     Scaffold(
@@ -171,147 +126,138 @@ fun SubscribersApp(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
+                navigationIcon = {
+                    if (formOpen) {
+                        IconButton(onClick = {
+                            formOpen = false
+                            editingId = null
+                        }) {
+                            Icon(Icons.Filled.ArrowBack, contentDescription = "رجوع", tint = c.onNavy)
+                        }
+                    }
+                },
                 title = {
                     Column {
                         Text(
-                            text = "سجل المشتركين والحسابات",
-                            fontSize = 17.sp,
+                            text = if (formOpen) {
+                                if (editing == null) "إضافة مشترك" else "تعديل مشترك"
+                            } else {
+                                "سجل المشتركين والحسابات"
+                            },
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "$paidCount مدفوع من ${items.size} مشترك",
-                            fontSize = 11.sp,
+                            text = when {
+                                formOpen -> "البيانات الشهرية والاشتراك"
+                                tab == TAB_HOME -> "الرئيسية — بحث وإضافة"
+                                tab == TAB_RECORD -> "السجل الشهري والتصدير"
+                                else -> "الإعدادات والربط"
+                            },
+                            fontSize = 10.5.sp,
                             color = c.onNavyMuted
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = onToggleTheme) {
-                        Text(
-                            text = if (dark) "☀" else "🌙",
-                            fontSize = 18.sp,
-                            color = c.onNavy
                         )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = c.navy,
                     titleContentColor = c.onNavy,
+                    navigationIconContentColor = c.onNavy,
                     actionIconContentColor = c.onNavy
                 )
             )
         },
         bottomBar = {
-            NavigationBar(containerColor = c.card, contentColor = c.muted) {
-                NavigationBarItem(
-                    selected = view == VIEW_LOG,
-                    onClick = { view = VIEW_LOG },
-                    icon = { Icon(Icons.Filled.List, contentDescription = null) },
-                    label = { Text("السجل", fontWeight = FontWeight.Bold) },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = c.primary,
-                        selectedTextColor = c.primary,
-                        indicatorColor = c.blueSoft,
-                        unselectedIconColor = c.muted,
-                        unselectedTextColor = c.muted
+            if (!formOpen) {
+                NavigationBar(containerColor = c.card, contentColor = c.muted) {
+                    NavigationBarItem(
+                        selected = tab == TAB_HOME,
+                        onClick = { tab = TAB_HOME },
+                        icon = { Icon(Icons.Filled.Home, contentDescription = null) },
+                        label = { Text("الرئيسية", fontWeight = FontWeight.Bold) },
+                        colors = navColors(c)
                     )
-                )
-                NavigationBarItem(
-                    selected = view == VIEW_FORM,
-                    onClick = { openNewForm() },
-                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                    label = { Text("إضافة", fontWeight = FontWeight.Bold) },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = c.primary,
-                        selectedTextColor = c.primary,
-                        indicatorColor = c.blueSoft,
-                        unselectedIconColor = c.muted,
-                        unselectedTextColor = c.muted
+                    NavigationBarItem(
+                        selected = tab == TAB_RECORD,
+                        onClick = { tab = TAB_RECORD },
+                        icon = { Icon(Icons.Filled.List, contentDescription = null) },
+                        label = { Text("السجل", fontWeight = FontWeight.Bold) },
+                        colors = navColors(c)
                     )
-                )
-            }
-        },
-        floatingActionButton = {
-            if (view == VIEW_LOG) {
-                ExtendedFloatingActionButton(
-                    onClick = { openNewForm() },
-                    containerColor = c.primary,
-                    contentColor = Color.White,
-                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                    text = { Text("إضافة مشترك", fontWeight = FontWeight.Bold) }
-                )
+                    NavigationBarItem(
+                        selected = tab == TAB_SETTINGS,
+                        onClick = { tab = TAB_SETTINGS },
+                        icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                        label = { Text("الإعدادات", fontWeight = FontWeight.Bold) },
+                        colors = navColors(c)
+                    )
+                }
             }
         }
     ) { innerPadding ->
-        if (view == VIEW_LOG) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                HeaderStats(items = items)
-                SearchAndFilters(
-                    query = query,
-                    onQueryChange = { query = it },
-                    typeFilter = typeFilter,
-                    onTypeFilterChange = { typeFilter = it },
-                    statusFilter = statusFilter,
-                    onStatusFilterChange = { statusFilter = it }
-                )
-
-                if (filtered.isEmpty()) {
-                    EmptyState(
-                        hasAny = items.isNotEmpty(),
-                        onAdd = { openNewForm() }
-                    )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 96.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(filtered, key = { it.id }) { subscriber ->
-                            SubscriberCard(
-                                subscriber = subscriber,
-                                onTogglePaid = {
-                                    vm.togglePaid(subscriber.id)
-                                    val message = if (subscriber.paid) {
-                                        "تم إلغاء علامة الدفع — ${subscriber.name}"
-                                    } else {
-                                        "تم تأكيد الدفع — ${subscriber.name}"
-                                    }
-                                    scope.launch { snackbarHostState.showSnackbar(message) }
-                                },
-                                onEdit = {
-                                    editingId = subscriber.id
-                                    view = VIEW_FORM
-                                },
-                                onDelete = { pendingDeleteId = subscriber.id }
-                            )
-                        }
-                    }
-                }
-            }
-        } else {
-            SubscriberFormScreen(
+        when {
+            formOpen -> SubscriberFormScreen(
                 initial = editing,
                 existing = items,
                 modifier = Modifier.padding(innerPadding),
                 onCancel = {
+                    formOpen = false
                     editingId = null
-                    view = VIEW_LOG
                 },
                 onSave = { saved ->
                     val isNew = editing == null
                     vm.upsert(saved)
+                    formOpen = false
                     editingId = null
-                    view = VIEW_LOG
                     scope.launch {
                         snackbarHostState.showSnackbar(
                             if (isNew) "تمت إضافة المشترك ${saved.name}" else "تم تحديث بيانات ${saved.name}"
                         )
                     }
                 }
+            )
+
+            tab == TAB_HOME -> HomeScreen(
+                items = items,
+                vm = vm,
+                modifier = Modifier.padding(innerPadding),
+                onAdd = { openForm(null) },
+                onEdit = { openForm(it) },
+                onDelete = { pendingDeleteId = it },
+                onTogglePaid = { subscriber, month, paid ->
+                    vm.setMonthPaid(subscriber.id, month, paid)
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            if (paid) "تم تأكيد دفع ${Dates.monthLabel(month)} — ${subscriber.name}"
+                            else "تم إلغاء دفع ${Dates.monthLabel(month)} — ${subscriber.name}"
+                        )
+                    }
+                }
+            )
+
+            tab == TAB_RECORD -> RecordScreen(
+                items = items,
+                vm = vm,
+                modifier = Modifier.padding(innerPadding),
+                onTogglePaid = { subscriber, month, paid ->
+                    vm.setMonthPaid(subscriber.id, month, paid)
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            if (paid) "سُجّل دفع ${Dates.monthLabel(month)} — ${subscriber.name}"
+                            else "أُلغي دفع ${Dates.monthLabel(month)} — ${subscriber.name}"
+                        )
+                    }
+                },
+                onExported = { file ->
+                    scope.launch { snackbarHostState.showSnackbar("تم إنشاء التقرير: ${file.name}") }
+                }
+            )
+
+            else -> SettingsScreen(
+                dark = dark,
+                onSetDark = onSetDark,
+                vm = vm,
+                modifier = Modifier.padding(innerPadding)
             )
         }
     }
@@ -348,227 +294,174 @@ fun SubscribersApp(
     }
 }
 
-/* --------------------------------- Parts --------------------------------- */
+@Composable
+private fun navColors(c: AppColors) = NavigationBarItemDefaults.colors(
+    selectedIconColor = c.primary,
+    selectedTextColor = c.primary,
+    indicatorColor = c.blueSoft,
+    unselectedIconColor = c.muted,
+    unselectedTextColor = c.muted
+)
+
+/* ---------------------------------- Home --------------------------------- */
 
 @Composable
-private fun HeaderStats(items: List<Subscriber>) {
+private fun HomeScreen(
+    items: List<Subscriber>,
+    vm: SubscribersViewModel,
+    modifier: Modifier = Modifier,
+    onAdd: () -> Unit,
+    onEdit: (String) -> Unit,
+    onDelete: (String) -> Unit,
+    onTogglePaid: (Subscriber, String, Boolean) -> Unit
+) {
     val c = LocalAppColors.current
-    val paid = items.filter { it.paid }
-    val unpaid = items.filterNot { it.paid }
+    var query by rememberSaveable { mutableStateOf("") }
+    val currentMonth = Dates.currentMonthKey()
 
-    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatTile("المشتركين", items.size.toString(), c.primary, Modifier.weight(1f))
-            StatTile("مدفوع", paid.size.toString(), c.green, Modifier.weight(1f))
-            StatTile("غير مدفوع", unpaid.size.toString(), c.red, Modifier.weight(1f))
+    val filtered = remember(items, query) {
+        val q = query.trim()
+        if (q.isEmpty()) items else items.filter { s ->
+            s.name.contains(q, ignoreCase = true) ||
+                s.account.contains(q, ignoreCase = true) ||
+                s.sender.contains(q, ignoreCase = true)
         }
-        Spacer(Modifier.height(8.dp))
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item { HomeHeader(items, currentMonth) }
+
+            item {
+                Button(
+                    onClick = onAdd,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.primary),
+                    contentPadding = PaddingValues(vertical = 13.dp)
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("إضافة مشترك", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.White)
+                }
+            }
+
+            item {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("بحث عن مشترك بالاسم أو الحساب أو المرسل", fontSize = 12.5.sp) },
+                    leadingIcon = {
+                        Icon(Icons.Filled.Search, contentDescription = null, tint = c.muted, modifier = Modifier.size(19.dp))
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors(c)
+                )
+            }
+
+            if (filtered.isEmpty()) {
+                item { EmptyState(hasAny = items.isNotEmpty(), onAdd = onAdd) }
+            } else {
+                items(filtered, key = { it.id }) { subscriber ->
+                    HomeCard(
+                        subscriber = subscriber,
+                        monthKey = currentMonth,
+                        onTogglePaid = { paid -> onTogglePaid(subscriber, currentMonth, paid) },
+                        onEdit = { onEdit(subscriber.id) },
+                        onDelete = { onDelete(subscriber.id) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeHeader(items: List<Subscriber>, monthKey: String) {
+    val c = LocalAppColors.current
+    val paid = items.filter { it.isPaid(monthKey) }
+    val unpaid = items.filterNot { it.isPaid(monthKey) }
+
+    Column {
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = c.card),
-            border = BorderStroke(1.dp, c.line)
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = c.navy),
+            border = BorderStroke(1.dp, c.navy)
         ) {
-            Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("إجمالي المحصّل", fontSize = 10.5.sp, color = c.muted, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = totalsText(totals(paid)),
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = c.green,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(34.dp)
-                        .background(c.line)
-                )
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("المتبقّي", fontSize = 10.5.sp, color = c.muted, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = totalsText(totals(unpaid)),
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (unpaid.isEmpty()) c.ink else c.red,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StatTile(
-    label: String,
-    value: String,
-    accent: Color,
-    modifier: Modifier = Modifier
-) {
-    val c = LocalAppColors.current
-    Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = c.card),
-        border = BorderStroke(1.dp, c.line)
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(6.dp).background(accent, CircleShape))
-                Spacer(Modifier.width(5.dp))
+            Column(modifier = Modifier.padding(16.dp)) {
                 Text(
-                    text = label,
-                    fontSize = 10.5.sp,
-                    color = c.muted,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
+                    "شهر " + Dates.monthLabel(monthKey),
+                    fontSize = 11.sp,
+                    color = c.onNavyMuted,
+                    fontWeight = FontWeight.Bold
                 )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "المحصّل هذا الشهر: " + totalsText(totals(paid)),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = c.onNavy
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "المتبقي على المشتركين: " + totalsText(outstanding(items, monthKey)),
+                    fontSize = 12.sp,
+                    color = c.onNavyMuted
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HeaderPill("المشتركون", items.size.toString(), Color(0x33FFFFFF), c.onNavy)
+                    HeaderPill("مدفوع", paid.size.toString(), Color(0x3322C55E), Color(0xFF86EFAC))
+                    HeaderPill("غير مدفوع", unpaid.size.toString(), Color(0x33EF4444), Color(0xFFFCA5A5))
+                }
             }
-            Text(
-                text = value,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.Bold,
-                color = accent,
-                modifier = Modifier.padding(top = 2.dp)
-            )
         }
     }
 }
 
 @Composable
-private fun SearchAndFilters(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    typeFilter: String,
-    onTypeFilterChange: (String) -> Unit,
-    statusFilter: String,
-    onStatusFilterChange: (String) -> Unit
-) {
-    val c = LocalAppColors.current
-    Column(modifier = Modifier.padding(horizontal = 12.dp)) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("بحث بالاسم أو رقم الحساب أو المرسل", fontSize = 13.sp) },
-            leadingIcon = {
-                Icon(Icons.Filled.Search, contentDescription = null, tint = c.muted, modifier = Modifier.size(19.dp))
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = c.card,
-                unfocusedContainerColor = c.card,
-                focusedTextColor = c.ink,
-                unfocusedTextColor = c.ink,
-                focusedBorderColor = c.primary,
-                unfocusedBorderColor = c.line
-            )
-        )
-        Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            FilterChip(
-                selected = typeFilter == "all",
-                onClick = { onTypeFilterChange("all") },
-                label = { Text("كل الطرق", fontSize = 11.5.sp) },
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = c.card,
-                    labelColor = c.muted,
-                    selectedContainerColor = c.blueSoft,
-                    selectedLabelColor = c.primary
-                )
-            )
-            PayMethod.entries.forEach { method ->
-                FilterChip(
-                    selected = typeFilter == method.code,
-                    onClick = { onTypeFilterChange(method.code) },
-                    label = { Text(method.label, fontSize = 11.5.sp) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = c.card,
-                        labelColor = c.muted,
-                        selectedContainerColor = c.blueSoft,
-                        selectedLabelColor = c.primary
-                    )
-                )
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(
-                selected = statusFilter == "all",
-                onClick = { onStatusFilterChange("all") },
-                label = { Text("كل الحالات", fontSize = 11.5.sp) },
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = c.card,
-                    labelColor = c.muted,
-                    selectedContainerColor = c.blueSoft,
-                    selectedLabelColor = c.primary
-                )
-            )
-            FilterChip(
-                selected = statusFilter == "paid",
-                onClick = { onStatusFilterChange("paid") },
-                label = { Text("مدفوع", fontSize = 11.5.sp) },
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = c.card,
-                    labelColor = c.muted,
-                    selectedContainerColor = c.greenSoft,
-                    selectedLabelColor = c.green
-                )
-            )
-            FilterChip(
-                selected = statusFilter == "unpaid",
-                onClick = { onStatusFilterChange("unpaid") },
-                label = { Text("غير مدفوع", fontSize = 11.5.sp) },
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = c.card,
-                    labelColor = c.muted,
-                    selectedContainerColor = c.redSoft,
-                    selectedLabelColor = c.red
-                )
-            )
-        }
-        Spacer(Modifier.height(6.dp))
+private fun HeaderPill(label: String, value: String, background: Color, foreground: Color) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(background)
+            .padding(horizontal = 11.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("$label $value", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = foreground)
     }
 }
 
 @Composable
-private fun SubscriberCard(
+private fun HomeCard(
     subscriber: Subscriber,
-    onTogglePaid: () -> Unit,
+    monthKey: String,
+    onTogglePaid: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
     val c = LocalAppColors.current
+    val paid = subscriber.isPaid(monthKey)
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (subscriber.paid) c.paidRow else c.card
-        ),
-        border = BorderStroke(1.dp, if (subscriber.paid) c.paidBorder else c.line)
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = if (paid) c.paidRow else c.card),
+        border = BorderStroke(1.dp, if (paid) c.paidBorder else c.line)
     ) {
         Column(modifier = Modifier.padding(13.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
+                    Text(subscriber.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.ink)
                     Text(
-                        text = subscriber.name,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = c.ink
-                    )
-                    Text(
-                        text = "رقم الحساب: ${subscriber.account}",
-                        fontSize = 11.5.sp,
+                        "حساب ${subscriber.account} · اشتراك منذ ${subscriber.startDate}",
+                        fontSize = 10.5.sp,
                         color = c.muted
                     )
                 }
@@ -576,82 +469,45 @@ private fun SubscriberCard(
             }
 
             Spacer(Modifier.height(10.dp))
-
             Row {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("السرعة", fontSize = 10.5.sp, color = c.muted)
-                    Text(
-                        text = subscriber.speedMbps?.let { "$it ميغا" } ?: "—",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = c.ink
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("اسم المرسل", fontSize = 10.5.sp, color = c.muted)
-                    Text(
-                        text = subscriber.sender.ifBlank { "—" },
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = c.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("المبلغ", fontSize = 10.5.sp, color = c.muted)
-                    Text(
-                        text = subscriber.amount?.let { fmt(it) + " " + subscriber.currency.symbol } ?: "—",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (subscriber.paid) c.green else c.ink
-                    )
-                }
+                MiniField("السرعة", subscriber.speedMbps?.let { "$it ميغا" } ?: "—", Modifier.weight(1f))
+                MiniField("الأجرة الشهرية", subscriber.amount?.let { money(it, subscriber.currency) } ?: "—", Modifier.weight(1f))
+                MiniField("المتبقي", "${subscriber.remainingMonths(monthKey).size} شهر", Modifier.weight(1f))
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             HorizontalDivider(color = c.line)
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable { onTogglePaid() }
+                        .clickable { onTogglePaid(!paid) }
                         .padding(end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Checkbox(
-                        checked = subscriber.paid,
-                        onCheckedChange = { onTogglePaid() },
+                        checked = paid,
+                        onCheckedChange = { onTogglePaid(it) },
                         colors = CheckboxDefaults.colors(
                             checkedColor = c.green,
                             uncheckedColor = c.muted,
-                            checkmarkColor = if (subscriber.paid) Color(0xFF04150F) else Color.White
+                            checkmarkColor = if (paid) Color(0xFF04150F) else Color.White
                         )
                     )
                     Text(
-                        text = if (subscriber.paid) "مدفوع" else "غير مدفوع",
-                        fontSize = 12.5.sp,
+                        if (paid) "مدفوع هذا الشهر" else "غير مدفوع هذا الشهر",
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (subscriber.paid) c.green else c.muted
+                        color = if (paid) c.green else c.muted
                     )
                 }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = onEdit) {
-                    Icon(
-                        imageVector = Icons.Filled.Edit,
-                        contentDescription = "تعديل",
-                        tint = c.muted,
-                        modifier = Modifier.size(19.dp)
-                    )
+                    Icon(Icons.Filled.Edit, contentDescription = "تعديل", tint = c.muted, modifier = Modifier.size(18.dp))
                 }
                 IconButton(onClick = onDelete) {
-                    Icon(
-                        imageVector = Icons.Filled.Delete,
-                        contentDescription = "حذف",
-                        tint = c.red.copy(alpha = 0.85f),
-                        modifier = Modifier.size(19.dp)
-                    )
+                    Icon(Icons.Filled.Delete, contentDescription = "حذف", tint = c.red.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -659,16 +515,26 @@ private fun SubscriberCard(
 }
 
 @Composable
-private fun PayBadge(method: PayMethod, currency: Currency) {
+private fun MiniField(label: String, value: String, modifier: Modifier = Modifier) {
     val c = LocalAppColors.current
-    val background = when (method) {
-        PayMethod.SHAM_CASH -> c.amberSoft
-        PayMethod.CASH -> c.greenSoft
+    Column(modifier = modifier) {
+        Text(label, fontSize = 10.sp, color = c.muted)
+        Text(
+            value,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = c.ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
-    val foreground = when (method) {
-        PayMethod.SHAM_CASH -> c.amber
-        PayMethod.CASH -> c.green
-    }
+}
+
+@Composable
+internal fun PayBadge(method: PayMethod, currency: Currency) {
+    val c = LocalAppColors.current
+    val background = if (method == PayMethod.SHAM_CASH) c.amberSoft else c.greenSoft
+    val foreground = if (method == PayMethod.SHAM_CASH) c.amber else c.green
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
@@ -676,7 +542,7 @@ private fun PayBadge(method: PayMethod, currency: Currency) {
             .padding(horizontal = 9.dp, vertical = 4.dp)
     ) {
         Text(
-            text = method.label + " · " + currency.symbol,
+            method.label + " · " + currency.symbol,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.Bold,
             color = foreground
@@ -687,37 +553,35 @@ private fun PayBadge(method: PayMethod, currency: Currency) {
 @Composable
 private fun EmptyState(hasAny: Boolean, onAdd: () -> Unit) {
     val c = LocalAppColors.current
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(28.dp)
-        ) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(240.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(
-                imageVector = Icons.Filled.Person,
+                Icons.Filled.Person,
                 contentDescription = null,
                 tint = c.muted.copy(alpha = 0.4f),
-                modifier = Modifier.size(46.dp)
+                modifier = Modifier.size(44.dp)
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = if (hasAny) "لا يوجد مشتركين مطابقين" else "لا يوجد مشتركين بعد",
+                if (hasAny) "لا يوجد مشتركون مطابقون" else "لا يوجد مشتركون بعد",
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
                 color = c.ink
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = if (hasAny) {
-                    "غيّر كلمة البحث أو الفلاتر."
-                } else {
-                    "اضغط قسم «إضافة» في الأسفل لتسجيل أول مشترك."
-                },
-                fontSize = 12.5.sp,
+                if (hasAny) "جرّب كلمة بحث أخرى." else "اضغط زر «إضافة مشترك» لتسجيل أول مشترك.",
+                fontSize = 12.sp,
                 color = c.muted,
                 textAlign = TextAlign.Center
             )
             if (!hasAny) {
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
                 Button(
                     onClick = onAdd,
                     shape = RoundedCornerShape(12.dp),
@@ -750,9 +614,9 @@ private fun SubscriberFormScreen(
     var amount by remember(initial?.id) {
         mutableStateOf(initial?.amount?.let { fmt(it).replace(",", "") } ?: "")
     }
+    var startDate by remember(initial?.id) { mutableStateOf(initial?.startDate ?: Dates.today()) }
     var payMethod by remember(initial?.id) { mutableStateOf(initial?.method ?: PayMethod.CASH) }
     var currency by remember(initial?.id) { mutableStateOf(initial?.currency ?: Currency.SYP) }
-    var paid by remember(initial?.id) { mutableStateOf(initial?.paid ?: true) }
     var error by remember(initial?.id) { mutableStateOf<String?>(null) }
 
     Column(
@@ -767,23 +631,21 @@ private fun SubscriberFormScreen(
             color = c.card,
             border = BorderStroke(1.dp, c.line)
         ) {
-            Column(modifier = Modifier.padding(20.dp)) {
+            Column(modifier = Modifier.padding(18.dp)) {
                 Text(
-                    text = if (initial == null) "إضافة مشترك جديد" else "تعديل بيانات المشترك",
-                    fontSize = 17.sp,
+                    text = if (initial == null) "بيانات المشترك الجديد" else "تعديل بيانات المشترك",
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     color = c.ink
                 )
-                if (initial != null) {
-                    Text(
-                        text = "رقم الحساب ${initial.account}",
-                        fontSize = 11.5.sp,
-                        color = c.muted
-                    )
-                }
+                Text(
+                    "الدفع شهري من تاريخ الاشتراك، ويُحسب المتبقي تلقائياً.",
+                    fontSize = 10.5.sp,
+                    color = c.muted
+                )
                 Spacer(Modifier.height(14.dp))
 
-                FormField(label = "اسم المشترك *") {
+                FormField("اسم المشترك *") {
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it },
@@ -796,7 +658,7 @@ private fun SubscriberFormScreen(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FormField(label = "رقم الحساب *", modifier = Modifier.weight(1f)) {
+                    FormField("رقم الحساب *", Modifier.weight(1f)) {
                         OutlinedTextField(
                             value = account,
                             onValueChange = { account = it },
@@ -808,7 +670,7 @@ private fun SubscriberFormScreen(
                             colors = formColors(c)
                         )
                     }
-                    FormField(label = "السرعة (ميغا)", modifier = Modifier.weight(1f)) {
+                    FormField("السرعة (ميغا)", Modifier.weight(1f)) {
                         OutlinedTextField(
                             value = speed,
                             onValueChange = { speed = it },
@@ -822,8 +684,39 @@ private fun SubscriberFormScreen(
                     }
                 }
 
-                FormField(label = "طريقة الدفع *") {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FormField("الأجرة الشهرية", Modifier.weight(1f)) {
+                        OutlinedTextField(
+                            value = amount,
+                            onValueChange = { amount = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            placeholder = { Text("150000", fontSize = 13.sp) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = formColors(c)
+                        )
+                    }
+                    FormField("تاريخ الاشتراك", Modifier.weight(1f)) {
+                        OutlinedTextField(
+                            value = startDate,
+                            onValueChange = { startDate = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            placeholder = { Text("2026-12-07", fontSize = 13.sp) },
+                            singleLine = true,
+                            trailingIcon = {
+                                TextButton(onClick = { startDate = Dates.today() }) {
+                                    Text("اليوم", fontSize = 10.sp, color = c.primary)
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = formColors(c)
+                        )
+                    }
+                }
+
+                FormField("طريقة الدفع *") {
+                    Column {
                         PayMethod.entries.forEach { option ->
                             Row(
                                 modifier = Modifier
@@ -842,7 +735,7 @@ private fun SubscriberFormScreen(
                                     )
                                 )
                                 Text(
-                                    text = option.label,
+                                    option.label,
                                     fontSize = 13.sp,
                                     color = c.ink,
                                     fontWeight = if (payMethod == option) FontWeight.Bold else FontWeight.Normal
@@ -852,8 +745,8 @@ private fun SubscriberFormScreen(
                     }
                 }
 
-                FormField(label = "العملة *") {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                FormField("العملة *") {
+                    Column {
                         Currency.entries.forEach { option ->
                             Row(
                                 modifier = Modifier
@@ -872,23 +765,19 @@ private fun SubscriberFormScreen(
                                     )
                                 )
                                 Text(
-                                    text = option.label,
+                                    option.label,
                                     fontSize = 13.sp,
                                     color = c.ink,
                                     fontWeight = if (currency == option) FontWeight.Bold else FontWeight.Normal
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "(${option.symbol})",
-                                    fontSize = 11.sp,
-                                    color = c.muted
-                                )
+                                Text("(${option.symbol})", fontSize = 11.sp, color = c.muted)
                             }
                         }
                     }
                 }
 
-                FormField(label = "اسم المرسل") {
+                FormField("اسم المرسل") {
                     OutlinedTextField(
                         value = sender,
                         onValueChange = { sender = it },
@@ -900,49 +789,8 @@ private fun SubscriberFormScreen(
                     )
                 }
 
-                FormField(label = "المبلغ المدفوع") {
-                    OutlinedTextField(
-                        value = amount,
-                        onValueChange = { amount = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("0", fontSize = 13.sp) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        trailingIcon = {
-                            Text(currency.symbol, fontSize = 12.sp, color = c.muted)
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = formColors(c)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(c.softBg)
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Switch(
-                        checked = paid,
-                        onCheckedChange = { paid = it },
-                        colors = SwitchDefaults.colors(
-                            checkedTrackColor = c.green,
-                            checkedThumbColor = Color(0xFF04150F),
-                            uncheckedTrackColor = c.line,
-                            uncheckedThumbColor = c.muted
-                        )
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Column {
-                        Text("تم الدفع", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = c.ink)
-                        Text("ضع علامة صح عند استلام المبلغ", fontSize = 10.5.sp, color = c.muted)
-                    }
-                }
-
                 if (error != null) {
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
                     Text(
                         text = error ?: "",
                         color = c.red,
@@ -956,7 +804,7 @@ private fun SubscriberFormScreen(
                     )
                 }
 
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(16.dp))
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(
@@ -972,6 +820,7 @@ private fun SubscriberFormScreen(
                             val trimmedAccount = account.trim()
                             val parsedSpeed = speed.trim().toIntOrNull()
                             val parsedAmount = amount.trim().replace(",", "").toDoubleOrNull()
+                            val dateOk = Dates.parse(startDate.trim()) != null
 
                             error = when {
                                 trimmedName.isEmpty() -> "الرجاء إدخال اسم المشترك"
@@ -979,7 +828,8 @@ private fun SubscriberFormScreen(
                                 existing.any { it.account.trim() == trimmedAccount && it.id != initial?.id } ->
                                     "رقم الحساب \"$trimmedAccount\" مستخدم لمشترك آخر"
                                 speed.isNotBlank() && parsedSpeed == null -> "السرعة يجب أن تكون رقماً صحيحاً"
-                                amount.isNotBlank() && parsedAmount == null -> "المبلغ يجب أن يكون رقماً صحيحاً"
+                                amount.isNotBlank() && parsedAmount == null -> "الأجرة يجب أن تكون رقماً صحيحاً"
+                                !dateOk -> "تاريخ الاشتراك يجب أن يكون بصيغة 2026-12-07"
                                 else -> null
                             }
 
@@ -994,7 +844,7 @@ private fun SubscriberFormScreen(
                                         currency = currency,
                                         sender = sender.trim(),
                                         amount = if (amount.isBlank()) null else parsedAmount,
-                                        paid = paid
+                                        startDate = startDate.trim()
                                     )
                                 )
                             }
@@ -1004,7 +854,7 @@ private fun SubscriberFormScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = c.primary)
                     ) {
                         Text(
-                            text = if (initial == null) "حفظ" else "حفظ التعديلات",
+                            if (initial == null) "حفظ" else "حفظ التعديلات",
                             fontWeight = FontWeight.Bold,
                             color = Color.White
                         )
@@ -1017,15 +867,11 @@ private fun SubscriberFormScreen(
 }
 
 @Composable
-private fun FormField(
-    label: String,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit
-) {
+private fun FormField(label: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val c = LocalAppColors.current
     Column(modifier = modifier.padding(bottom = 12.dp)) {
         Text(
-            text = label,
+            label,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
             color = c.formLabel,
@@ -1036,7 +882,7 @@ private fun FormField(
 }
 
 @Composable
-private fun formColors(c: AppColors) = OutlinedTextFieldDefaults.colors(
+internal fun formColors(c: AppColors) = OutlinedTextFieldDefaults.colors(
     focusedContainerColor = c.fieldBg,
     unfocusedContainerColor = c.fieldBg,
     focusedTextColor = c.ink,
@@ -1044,3 +890,27 @@ private fun formColors(c: AppColors) = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = c.primary,
     unfocusedBorderColor = c.line
 )
+
+@Composable
+internal fun fieldColors(c: AppColors) = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = c.card,
+    unfocusedContainerColor = c.card,
+    focusedTextColor = c.ink,
+    unfocusedTextColor = c.ink,
+    focusedBorderColor = c.primary,
+    unfocusedBorderColor = c.line
+)
+
+/* ------------------------------- PDF sharing ------------------------------ */
+
+internal fun sharePdf(context: android.content.Context, file: java.io.File) {
+    runCatching {
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, "مشاركة تقرير PDF"))
+    }
+}
